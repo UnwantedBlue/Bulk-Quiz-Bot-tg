@@ -34,7 +34,7 @@
     background-size: 46px 46px, 62px 62px;
     color: var(--text);
     font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Bengali", sans-serif;
-    padding-bottom: calc(40px + env(safe-area-inset-bottom));
+    padding-bottom: calc(100px + env(safe-area-inset-bottom)); /* room for the + button */
   }
   button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; padding: 0; }
   textarea { font: inherit; color: inherit; border: 0; background: none; outline: 0; resize: none; width: 100%; padding: 0; margin: 0; overflow: hidden; display: block; }
@@ -44,9 +44,12 @@
   .top { position: sticky; top: 0; z-index: 5; background: var(--bg); box-shadow: 0 1px 0 var(--line); padding-top: env(safe-area-inset-top); }
   .chat-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px 6px; }
   .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; font-weight: 600; font-size: 18px; flex: none; }
-  .chat-title { min-width: 0; }
+  .chat-title { min-width: 0; flex: 1; }
+  .save-all { flex: none; height: 36px; padding: 0 14px; border-radius: 18px; background: var(--accent); color: var(--accent-text); font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .save-all[disabled] { opacity: .4; cursor: default; }
+  .save-all .spin { width: 14px; height: 14px; }
   .chat-title b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .chat-title small { color: var(--hint); font-size: 13px; }
+  .chat-title small { display: block; color: var(--hint); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .search { display: flex; align-items: center; gap: 8px; margin: 6px 14px 10px; padding: 0 12px; height: 38px; border-radius: 19px; background: var(--soft); }
   .search svg { color: var(--hint); font-size: 18px; flex: none; }
   .search input { flex: 1; min-width: 0; border: 0; background: none; outline: 0; font: inherit; color: var(--text); height: 100%; }
@@ -63,6 +66,7 @@
   }
   .card.dirty { box-shadow: 0 0 0 2px var(--accent), 0 1px 2px rgba(0, 0, 0, .12); }
   .card.leaving { opacity: 0; transform: scale(.96); }
+  .card.new .save, .card.new.dirty .save { display: none; } /* a new question is saved with "Save changes" at the top */
   .card[hidden] { display: none; }
   .tag { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--hint); margin-bottom: 4px; }
   .tag .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: none; }
@@ -102,9 +106,12 @@
   .state { text-align: center; color: var(--hint); padding: 60px 24px; }
   .state p { margin: 8px 0; }
   .state .retry { margin-top: 10px; padding: 10px 18px; border-radius: 12px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
-  .toast { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); background: rgba(30, 34, 40, .94); color: #fff; padding: 10px 16px; border-radius: 14px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 88vw; text-align: center; z-index: 10; }
+  .toast { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); background: rgba(30, 34, 40, .94); color: #fff; padding: 10px 16px; border-radius: 14px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 88vw; text-align: center; z-index: 10; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
   .toast.bad { background: rgba(190, 40, 40, .95); }
+  /* the round + button, bottom left, like the compose button of a mail app */
+  .fab { position: fixed; left: calc(16px + env(safe-area-inset-left)); bottom: calc(18px + env(safe-area-inset-bottom)); width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; font-size: 28px; box-shadow: 0 3px 10px rgba(0, 0, 0, .28); z-index: 6; }
+  .fab:active { filter: brightness(.9); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -113,6 +120,7 @@
   <div class="chat-head">
     <div class="avatar" id="avatar">?</div>
     <div class="chat-title"><b id="title">Question editor</b><small id="subtitle">Loading…</small></div>
+    <button class="save-all" id="saveAll" type="button" disabled hidden title="Save every changed and every new question">Save changes</button>
   </div>
   <label class="search" id="searchBox">
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -123,6 +131,7 @@
 
 <main class="feed" id="feed"></main>
 <div class="state" id="state"><div class="spin" style="margin:0 auto 12px"></div><p>Loading…</p></div>
+<button class="fab" id="fab" type="button" hidden aria-label="Add question" title="Add question (Ctrl+N)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -132,9 +141,9 @@
   // ------------------------------------------------------------------------------------------ settings
   // Optional, but safer: put your Worker's address here (for example "https://quizbot-cf.you.workers.dev"). The
   // editor then only ever talks to that address. Left empty, it uses the address the bot puts in the link.
-  const API_BASE = "https://quizbot-cf.quizbottg.workers.dev";
+  const API_BASE = "";
 
-  const MIN_OPTIONS = 2, MAX_OPTIONS = 12, EXPLANATION_MAX = 200, EXPLANATION_MAX_BREAKS = 2, MAX_TOTAL = 3500;
+  const MAX_QUESTIONS = 500, MIN_OPTIONS = 2, MAX_OPTIONS = 12, EXPLANATION_MAX = 200, EXPLANATION_MAX_BREAKS = 2, MAX_TOTAL = 3500;
 
   const tg = window.Telegram && window.Telegram.WebApp;
   const params = new URLSearchParams(location.search);
@@ -239,6 +248,15 @@
     ] };
     const qs = demoQuiz.questions;
     if (path === "/api/quiz") return { status: 200, json: { ok: true, quiz: clone(demoQuiz) } };
+    if (path === "/api/questions/save") {
+      const edits = body.edits || [], adds = (body.additions || []).map(norm);
+      for (const e of edits) { const p = problemOf(norm(e.question)); if (p) return { status: 400, json: { ok: false, error: `Can't save question ${e.index + 1}: ${p}` } }; }
+      for (const a of adds) { const p = problemOf(a); if (p) return { status: 400, json: { ok: false, error: "Can't add: " + p } }; }
+      const firstNewIndex = qs.length;
+      for (const e of edits) qs[e.index] = norm(e.question);
+      qs.push(...adds);
+      return { status: 200, json: { ok: true, edits: edits.map((e) => norm(e.question)), added: adds, firstNewIndex, notified: false } };
+    }
     const i = body.index;
     if (path === "/api/question/save") {
       const q = norm(body.question), p = problemOf(q);
@@ -256,14 +274,27 @@
   const inOrder = (fn) => { const run = queue.then(fn, fn); queue = run.then(() => {}, () => {}); return run; };
 
   // ----------------------------------------------------------------------------------------------- the model
-  const state = { quiz: null, cards: [], nextUid: 1, term: "" };
+  const state = { quiz: null, cards: [], nextUid: 1, term: "", savingAll: false };
+
+  // A card is "new" until the quiz has it: it has no server position (sid) and nothing to compare with (orig).
+  const isBlank = (q) => { const n = norm(q); return !n.text && !n.explanation && n.options.every((o) => !o); };
+  const isDirty = (card) => (card.isNew ? !isBlank(card.q) : !sameQ(card.q, card.orig));
+  const newQuestion = () => ({ text: "", options: ["", ""], correct: [], explanation: "" });
 
   function setClosingConfirmation() {
+    updateSaveAll();
     if (!tg) return;
     const dirty = state.cards.some((c) => isDirty(c));
     try { dirty ? tg.enableClosingConfirmation() : tg.disableClosingConfirmation(); } catch (_) {}
   }
-  const isDirty = (card) => !sameQ(card.q, card.orig);
+
+  /** The "Save changes" button at the top: enabled when something is edited or new, and says how many. */
+  function updateSaveAll() {
+    const btn = $("saveAll");
+    const n = state.cards.filter((c) => isDirty(c)).length;
+    btn.disabled = n === 0 || state.savingAll;
+    btn.replaceChildren(...(state.savingAll ? [h("span", { class: "spin" }), "Saving…"] : [n ? `Save changes (${n})` : "Save changes"]));
+  }
 
   function haystack(card) {
     return [card.q.text, ...card.q.options, card.q.explanation].join("\n").toLowerCase();
@@ -274,7 +305,7 @@
   function autosizeAll(root = feed) { root.querySelectorAll("textarea").forEach((t) => { if (t.offsetParent !== null) autosize(t); }); }
 
   function buildCard(card) {
-    const el = h("article", { class: "card", "data-uid": card.uid });
+    const el = h("article", { class: "card" + (card.isNew ? " new" : ""), "data-uid": card.uid });
     card.el = el;
 
     const num = h("span", {});
@@ -331,7 +362,8 @@
   function refresh(card) {
     const q = norm(card.q);
     const dirty = isDirty(card);
-    const problem = dirty ? problemOf(q) : null;
+    // a new question only shows what is wrong with it after "Save changes" was tried, not while it is being typed
+    const problem = dirty && (!card.isNew || card.showErr) ? problemOf(q) : null;
     card.el.classList.toggle("dirty", dirty);
     card.errEl.textContent = problem || "";
     card.errEl.classList.toggle("show", !!problem);
@@ -344,7 +376,7 @@
   }
 
   function renumber() {
-    state.cards.forEach((c, i) => { c.numEl.textContent = `Quiz · question ${i + 1} of ${state.cards.length}`; });
+    state.cards.forEach((c, i) => { c.numEl.textContent = `Quiz · question ${i + 1} of ${state.cards.length}` + (c.isNew ? " · new, not saved yet" : ""); });
     $("subtitle").textContent = `${state.cards.length} question${state.cards.length === 1 ? "" : "s"} · negative marking ${state.quiz.negMark > 0 ? "−" + state.quiz.negMark : "off"}`;
   }
 
@@ -383,8 +415,19 @@
   }
 
   // ------------------------------------------------------------------------------------- save and delete
+  /** Show a saved question in its card and make it the card's "as saved" version. */
+  function adopt(card, saved) {
+    card.orig = clone(saved);
+    card.q = clone(saved);
+    card.qEl.value = card.q.text;
+    card.eEl.value = card.q.explanation;
+    autosize(card.qEl); autosize(card.eEl);
+    renderOptions(card);
+    refresh(card);
+  }
+
   async function saveCard(card) {
-    if (card.saving) return;
+    if (card.saving || card.isNew || state.savingAll) return;
     const question = norm(card.q);
     const problem = problemOf(question);
     if (problem) return refresh(card);
@@ -395,19 +438,13 @@
     card.saving = false;
     card.saveEl.replaceChildren("Save");
     if (json && json.ok) {
-      card.orig = clone(json.question);
-      card.q = clone(json.question);
-      card.qEl.value = card.q.text;
-      card.eEl.value = card.q.explanation;
-      autosize(card.qEl); autosize(card.eEl);
-      renderOptions(card);
-      refresh(card);
+      adopt(card, json.question);
       haptic("success");
       toast(json.unchanged ? "Nothing changed" : json.notified ? "Saved ✓  The change was sent to your chat" : "Saved ✓");
       return;
     }
     haptic("error");
-    if (status === 409) { await alertUser(json.error); return load(true); }
+    if (status === 409) { await alertUser(json.error); return load(true, state.cards.filter((c) => c.isNew && !isBlank(c.q))); }
     refresh(card);
     card.errEl.textContent = (json && json.error) || "Could not save.";
     card.errEl.classList.add("show");
@@ -415,13 +452,22 @@
   }
 
   async function deleteCard(card) {
+    if (card.isNew) { // never saved: nothing to delete on the server
+      if (!isBlank(card.q) && !(await confirmAsk("Discard this new question?"))) return;
+      state.cards = state.cards.filter((c) => c !== card);
+      card.el.classList.add("leaving");
+      setTimeout(() => { card.el.remove(); applySearch(); }, 180);
+      renumber();
+      setClosingConfirmation();
+      return;
+    }
     const ok = await confirmAsk("Delete this question? It will be removed from the quiz, and sent to you in the chat so you can keep it.");
     if (!ok) return;
     const { status, json } = await inOrder(() => call("/api/question/delete", { quizId, index: card.sid, original: card.orig }));
     if (json && json.ok) {
       const gone = card.sid;
       state.cards = state.cards.filter((c) => c !== card);
-      for (const c of state.cards) if (c.sid > gone) c.sid -= 1;
+      for (const c of state.cards) if (c.sid != null && c.sid > gone) c.sid -= 1;
       card.el.classList.add("leaving");
       setTimeout(() => { card.el.remove(); applySearch(); }, 180);
       renumber();
@@ -431,16 +477,90 @@
       return;
     }
     haptic("error");
-    if (status === 409) { await alertUser(json.error); return load(true); }
+    if (status === 409) { await alertUser(json.error); return load(true, state.cards.filter((c) => c.isNew && !isBlank(c.q))); }
     toast((json && json.error) || "Could not delete.", true);
   }
 
-  // ------------------------------------------------------------------------------------------------ loading
-  function showState(html) { stateBox.hidden = false; stateBox.replaceChildren(...html); feed.replaceChildren(); const e = $("empty"); if (e) e.hidden = true; }
+  // ------------------------------------------------------------------------- new question, "Save changes"
+  /** A new, empty question card at the bottom (the + button, or Ctrl+N). */
+  function addNewCard() {
+    if (!state.quiz || state.savingAll) return;
+    if (state.cards.length >= MAX_QUESTIONS) return toast(`A quiz can have at most ${MAX_QUESTIONS} questions.`, true);
+    if (state.term) { state.term = ""; $("search").value = ""; $("searchBox").classList.remove("has-text"); } // or the new card could be hidden
+    const card = { uid: state.nextUid++, sid: null, isNew: true, orig: null, q: newQuestion(), saving: false, showErr: false };
+    state.cards.push(card);
+    feed.append(buildCard(card));
+    renumber();
+    applySearch();
+    requestAnimationFrame(() => {
+      autosizeAll();
+      card.el.scrollIntoView({ behavior: "smooth", block: "center" });
+      card.qEl.focus({ preventScroll: true });
+    });
+  }
 
-  async function load(keepSearch = false) {
+  /** Save every edited question and every new question in one go. All of it is saved, or none of it. */
+  async function saveAll() {
+    if (state.savingAll || !state.quiz) return;
+    if (state.cards.some((c) => c.saving)) return toast("One moment, a question is still being saved.");
+    const fresh = state.cards.filter((c) => c.isNew);
+    const blanks = fresh.filter((c) => isBlank(c.q)); // an empty new card is just dropped
+    const adds = fresh.filter((c) => !isBlank(c.q));
+    const edits = state.cards.filter((c) => !c.isNew && isDirty(c));
+    if (!edits.length && !adds.length) {
+      if (blanks.length) { for (const c of blanks) { state.cards = state.cards.filter((x) => x !== c); c.el.remove(); } renumber(); applySearch(); updateSaveAll(); }
+      return toast("Nothing to save");
+    }
+    // check everything first: one question that can't be saved stops the whole save, and shows why
+    const bad = [...edits, ...adds].filter((c) => { c.showErr = true; refresh(c); return problemOf(norm(c.q)); });
+    if (bad.length) {
+      haptic("error");
+      toast(`Fix ${bad.length} question${bad.length === 1 ? "" : "s"} first. Nothing was saved.`, true);
+      bad[0].el.hidden = false;
+      bad[0].el.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    state.savingAll = true;
+    updateSaveAll();
+    const body = {
+      quizId,
+      edits: edits.map((c) => ({ index: c.sid, original: c.orig, question: norm(c.q) })),
+      additions: adds.map((c) => norm(c.q)),
+    };
+    const { status, json } = await inOrder(() => call("/api/questions/save", body));
+    state.savingAll = false;
+    if (json && json.ok) {
+      edits.forEach((c, i) => adopt(c, json.edits[i]));
+      adds.forEach((c, i) => {
+        c.isNew = false; c.showErr = false; c.sid = json.firstNewIndex + i;
+        c.el.classList.remove("new");
+        adopt(c, json.added[i]);
+      });
+      for (const c of blanks) { state.cards = state.cards.filter((x) => x !== c); c.el.remove(); }
+      renumber(); applySearch(); setClosingConfirmation();
+      haptic("success");
+      const parts = [];
+      if (edits.length) parts.push(`${edits.length} changed`);
+      if (adds.length) parts.push(`${adds.length} added`);
+      toast(`Saved ✓  ${parts.join(", ")}` + (json.notified ? ". Sent to your chat" : ""));
+      return;
+    }
+    haptic("error");
+    updateSaveAll();
+    if (status === 409) {
+      // somebody changed the quiz: reload it, but keep the new questions that were being typed
+      await alertUser((json.error || "The quiz changed.") + (adds.length ? " Your new questions were kept." : ""));
+      return load(true, adds);
+    }
+    toast((json && json.error) || "Could not save.", true);
+  }
+
+  // ------------------------------------------------------------------------------------------------ loading
+  function showState(html) { $("fab").hidden = true; $("saveAll").hidden = true; stateBox.hidden = false; stateBox.replaceChildren(...html); feed.replaceChildren(); const e = $("empty"); if (e) e.hidden = true; }
+
+  async function load(keepSearch = false, keepNew = []) {
     if (!DEMO && (!initData || !apiBase || !quizId)) {
-      showState([h("p", {}, "📝"), h("p", {}, "Open this editor from the bot:"), h("p", {}, "/editmyquiz → Edit Question → choose a quiz.")]);
+      showState([h("p", {}, "📝"), h("p", {}, "Open this editor from the bot:"), h("p", {}, "/editmyquiz → choose a quiz → Open editor.")]);
       $("subtitle").textContent = "Not opened from Telegram";
       return;
     }
@@ -453,7 +573,10 @@
     }
     state.quiz = json.quiz;
     state.cards = json.quiz.questions.map((q, i) => ({ uid: state.nextUid++, sid: i, orig: clone(q), q: clone(q), saving: false }));
+    for (const k of keepNew) state.cards.push({ uid: state.nextUid++, sid: null, isNew: true, orig: null, q: clone(k.q), saving: false, showErr: false });
     stateBox.hidden = true;
+    $("fab").hidden = false;
+    $("saveAll").hidden = false;
     $("title").textContent = json.quiz.name;
     $("avatar").textContent = Array.from(json.quiz.name.trim())[0] || "?";
     document.title = json.quiz.name;
@@ -468,6 +591,12 @@
   $("search").addEventListener("input", (e) => { state.term = e.target.value; $("searchBox").classList.toggle("has-text", !!e.target.value); applySearch(); });
   $("clear").addEventListener("click", () => { $("search").value = ""; state.term = ""; $("searchBox").classList.remove("has-text"); applySearch(); $("search").focus(); });
   window.addEventListener("resize", () => autosizeAll());
+  $("fab").addEventListener("click", addNewCard);
+  $("saveAll").addEventListener("click", saveAll);
+  document.addEventListener("keydown", (e) => {
+    // Ctrl+N (Cmd+N on a Mac): a new question. Some browsers keep this shortcut for themselves; the + button always works.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === "n") { e.preventDefault(); addNewCard(); }
+  });
 
   if (tg) { try { tg.ready(); tg.expand(); tg.setHeaderColor && tg.setHeaderColor("secondary_bg_color"); } catch (_) {} }
   load();
