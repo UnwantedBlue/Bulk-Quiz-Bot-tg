@@ -74,6 +74,7 @@
   .q-row { display: flex; align-items: flex-start; gap: 8px; }
   .q-text { font-weight: 600; font-size: 17px; padding: 4px 0 6px; border-bottom: 1.5px solid var(--line); }
   .q-text:focus, .o-text:focus, .e-text:focus { border-bottom-color: var(--accent); }
+  .q-text, .o-text, .e-text { scroll-margin: 130px 0 70px; } /* when the arrow keys jump to a field: not under the top bar or the + button */
   .icon-btn { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-size: 19px; flex: none; color: var(--hint); background: var(--soft); }
   .icon-btn.del { color: var(--danger); }
   .icon-btn:active { filter: brightness(.9); }
@@ -313,7 +314,7 @@
     qText.value = card.q.text;
     qText.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); qText.blur(); } });
     qText.addEventListener("input", () => { qText.value = qText.value.replace(/[\r\n]+/g, " "); card.q.text = qText.value; autosize(qText); refresh(card); });
-    const del = h("button", { class: "icon-btn del", type: "button", "aria-label": "Delete question", title: "Delete question", onclick: () => deleteCard(card) }, svg(ICON.trash));
+    const del = h("button", { class: "icon-btn del", type: "button", "aria-label": "Delete question", title: "Delete question (Ctrl+\\ in the question field)", onclick: () => deleteCard(card) }, svg(ICON.trash));
 
     const list = h("ul", { class: "opts" });
     const add = h("button", { class: "add", type: "button", onclick: () => addOption(card) }, svg(ICON.plus), "Add");
@@ -352,7 +353,7 @@
       text.value = opt;
       text.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); text.blur(); } });
       text.addEventListener("input", () => { text.value = text.value.replace(/[\r\n]+/g, " "); card.q.options[i] = text.value; autosize(text); refresh(card); });
-      const rm = h("button", { class: "rm", type: "button", "aria-label": "Remove option", title: "Remove option", disabled: many <= MIN_OPTIONS, onclick: () => removeOption(card, i) }, svg(ICON.minus));
+      const rm = h("button", { class: "rm", type: "button", "aria-label": "Remove option", title: "Remove option (Ctrl+\\ in the option)", disabled: many <= MIN_OPTIONS, onclick: () => removeOption(card, i) }, svg(ICON.minus));
       card.listEl.append(h("li", { class: "opt" }, tick, text, rm));
     });
     autosizeAll(card.el);
@@ -481,6 +482,95 @@
     toast((json && json.error) || "Could not delete.", true);
   }
 
+  // ------------------------------------------------------------------------------------ keyboard navigation
+  // The fields of a card in the order they sit: question, options, explanation. Cards hidden by the search are skipped.
+  const visibleCards = () => state.cards.filter((c) => !c.el.hidden);
+  const fieldsOf = (card) => [card.qEl, ...card.listEl.querySelectorAll(".o-text"), card.eEl];
+  const allFields = () => visibleCards().flatMap(fieldsOf);
+
+  function focusField(box, where) {
+    box.focus({ preventScroll: true });
+    const at = where === "start" ? 0 : box.value.length;
+    box.setSelectionRange(at, at);
+    box.scrollIntoView({ block: "nearest" });
+  }
+
+  let mirror = null;
+  /** Is the caret (position `pos`) on the first / last visual line of a textarea? Wrapped text has several lines, and
+   *  only on the first / last one may the arrow keys leave the field. Measured on an invisible copy of the text. */
+  function caretEdges(box, pos) {
+    if (!mirror) { mirror = document.createElement("div"); document.body.append(mirror); }
+    const cs = getComputedStyle(box);
+    mirror.style.cssText = "position:absolute;left:-99999px;top:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;box-sizing:border-box;";
+    for (const k of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "wordSpacing", "lineHeight", "textTransform", "textIndent", "tabSize",
+      "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "borderStyle"]) mirror.style[k] = cs[k];
+    mirror.style.width = box.offsetWidth + "px";
+    const topAt = (p) => { // the line the caret sits on when it is at p, with the whole text laid out around it
+      // The mark wraps the character after the caret, so a caret at a soft line break counts as being on the line below it
+      // (where ↓ from the line above puts it).
+      const mark = document.createElement("span");
+      const next = p < box.value.length ? String.fromCodePoint(box.value.codePointAt(p)) : "";
+      mark.textContent = next;
+      mirror.replaceChildren(document.createTextNode(box.value.slice(0, p)), mark, document.createTextNode(box.value.slice(p + next.length) + "\u200b"));
+      return mark.offsetTop;
+    };
+    const here = topAt(pos);
+    return { first: here === topAt(0), last: here === topAt(box.value.length) };
+  }
+
+  /** The delete-key of a question card: the same as its trash button (asks first), then the cursor goes to a neighbour. */
+  async function deleteCardFromKeyboard(card) {
+    if (card.deleting) return;
+    card.deleting = true;
+    const cards = visibleCards();
+    const at = cards.indexOf(card);
+    const next = cards[at + 1] || cards[at - 1];
+    try { await deleteCard(card); } finally { card.deleting = false; }
+    if (!state.cards.includes(card) && next && state.cards.includes(next)) focusField(next.qEl, "start");
+  }
+
+  function deleteOptionFromKeyboard(card, box) {
+    const at = Array.from(card.listEl.querySelectorAll(".o-text")).indexOf(box);
+    if (at < 0) return;
+    if (card.q.options.length <= MIN_OPTIONS) return toast(`A question needs at least ${MIN_OPTIONS} options.`, true);
+    removeOption(card, at);
+    const boxes = card.listEl.querySelectorAll(".o-text");
+    focusField(boxes[Math.min(at, boxes.length - 1)], "end"); // the option that took its place, or the new last one
+  }
+
+  /** ↑ ↓ at the edge of a field go to the next / previous field; Ctrl+↑ Ctrl+↓ to the question of the next / previous card;
+   *  Ctrl+\ deletes the option or the question card the cursor is in. Returns true when the key was used. */
+  function navigateByKey(e) {
+    const box = e.target;
+    if (!(box instanceof HTMLTextAreaElement) || !/\b(q-text|o-text|e-text)\b/.test(box.className)) return false;
+    const card = state.cards.find((c) => c.el.contains(box));
+    if (!card || e.isComposing || e.altKey || e.metaKey) return false;
+    const down = e.key === "ArrowDown";
+    const arrow = down || e.key === "ArrowUp";
+    if (e.ctrlKey && !e.shiftKey && arrow) {
+      const cards = visibleCards();
+      const to = cards[cards.indexOf(card) + (down ? 1 : -1)];
+      if (to) focusField(to.qEl, "start");
+      return true; // also at the first / last card: the key does nothing
+    }
+    if (e.ctrlKey && !e.shiftKey && (e.key === "\\" || e.code === "Backslash")) {
+      if (e.repeat) return true;
+      if (box === card.qEl) deleteCardFromKeyboard(card);
+      else if (box.classList.contains("o-text")) deleteOptionFromKeyboard(card, box);
+      return true;
+    }
+    if (arrow && !e.ctrlKey && !e.shiftKey) {
+      const edges = caretEdges(box, down ? box.selectionEnd : box.selectionStart);
+      if (!(down ? edges.last : edges.first)) return false; // the caret still has a line to move to: the browser does it
+      const fields = allFields();
+      const to = fields[fields.indexOf(box) + (down ? 1 : -1)];
+      if (!to) return false; // the very first / last field
+      focusField(to, down ? "start" : "end");
+      return true;
+    }
+    return false;
+  }
+
   // ------------------------------------------------------------------------- new question, "Save changes"
   /** A new, empty question card at the bottom (the + button, or Ctrl+N). */
   function addNewCard() {
@@ -594,6 +684,7 @@
   $("fab").addEventListener("click", addNewCard);
   $("saveAll").addEventListener("click", saveAll);
   document.addEventListener("keydown", (e) => {
+    if (navigateByKey(e)) { e.preventDefault(); return; }
     // Ctrl+N (Cmd+N on a Mac): a new question. Some browsers keep this shortcut for themselves; the + button always works.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === "n") { e.preventDefault(); addNewCard(); }
     // Ctrl+S (Cmd+S on a Mac): the same as "Save changes", also while typing in a field (edits are kept as you type).
