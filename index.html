@@ -120,7 +120,7 @@
   <div class="chat-head">
     <div class="avatar" id="avatar">?</div>
     <div class="chat-title"><b id="title">Question editor</b><small id="subtitle">Loading…</small></div>
-    <button class="save-all" id="saveAll" type="button" disabled hidden title="Save every changed and every new question">Save changes</button>
+    <button class="save-all" id="saveAll" type="button" disabled hidden title="Save every changed and every new question (Ctrl+S)">Save changes</button>
   </div>
   <label class="search" id="searchBox">
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -596,6 +596,9 @@
   document.addEventListener("keydown", (e) => {
     // Ctrl+N (Cmd+N on a Mac): a new question. Some browsers keep this shortcut for themselves; the + button always works.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === "n") { e.preventDefault(); addNewCard(); }
+    // Ctrl+S (Cmd+S on a Mac): the same as "Save changes", also while typing in a field (edits are kept as you type).
+    // The browser's own "save this page" is always suppressed.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === "s") { e.preventDefault(); if (!e.repeat && !$("saveAll").hidden) saveAll(); }
   });
 
   if (tg) { try { tg.ready(); tg.expand(); tg.setHeaderColor && tg.setHeaderColor("secondary_bg_color"); } catch (_) {} }
