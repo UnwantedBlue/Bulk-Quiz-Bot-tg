@@ -77,6 +77,7 @@
   .q-text, .o-text, .e-text { scroll-margin: 130px 0 70px; } /* when the arrow keys jump to a field: not under the top bar or the + button */
   .icon-btn { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-size: 19px; flex: none; color: var(--hint); background: var(--soft); }
   .icon-btn.del { color: var(--danger); }
+  .tick:focus-visible, .rm:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } /* where the arrow keys have put the cursor */
   .icon-btn:active { filter: brightness(.9); }
   .opts { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
   .opt { display: flex; align-items: center; gap: 10px; min-height: 40px; }
@@ -110,7 +111,7 @@
   .toast { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); background: rgba(30, 34, 40, .94); color: #fff; padding: 10px 16px; border-radius: 14px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 88vw; text-align: center; z-index: 10; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
   .toast.bad { background: rgba(190, 40, 40, .95); }
-  /* the round + button, bottom left, like the compose button of a mail app */
+  /* the round + button, bottom right, like the compose button of a mail app */
   .fab { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom)); width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; font-size: 28px; box-shadow: 0 3px 10px rgba(0, 0, 0, .28); z-index: 6; }
   .fab:active { filter: brightness(.9); }
   [hidden] { display: none !important; }
@@ -314,7 +315,7 @@
     qText.value = card.q.text;
     qText.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); qText.blur(); } });
     qText.addEventListener("input", () => { qText.value = qText.value.replace(/[\r\n]+/g, " "); card.q.text = qText.value; autosize(qText); refresh(card); });
-    const del = h("button", { class: "icon-btn del", type: "button", "aria-label": "Delete question", title: "Delete question (Ctrl+\\ in the question field)", onclick: () => deleteCard(card) }, svg(ICON.trash));
+    const del = h("button", { class: "icon-btn del", type: "button", "aria-label": "Delete question", title: "Delete question (Ctrl+\\ in the question field)", onclick: (ev) => (ev.detail === 0 ? deleteCardFromKeyboard(card) : deleteCard(card)) }, svg(ICON.trash));
 
     const list = h("ul", { class: "opts" });
     const add = h("button", { class: "add", type: "button", onclick: () => addOption(card) }, svg(ICON.plus), "Add");
@@ -329,7 +330,7 @@
     const save = h("button", { class: "save", type: "button", onclick: () => saveCard(card) }, "Save");
 
     el.append(h("div", { class: "tag" }, h("span", { class: "dot" }), num), h("div", { class: "q-row" }, qText, del), list, add, expl, err, save);
-    Object.assign(card, { numEl: num, listEl: list, addEl: add, countEl: count, errEl: err, saveEl: save, qEl: qText, eEl: eText });
+    Object.assign(card, { numEl: num, listEl: list, addEl: add, countEl: count, errEl: err, saveEl: save, qEl: qText, eEl: eText, delEl: del });
     renderOptions(card);
     refresh(card);
     return el;
@@ -353,7 +354,7 @@
       text.value = opt;
       text.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); text.blur(); } });
       text.addEventListener("input", () => { text.value = text.value.replace(/[\r\n]+/g, " "); card.q.options[i] = text.value; autosize(text); refresh(card); });
-      const rm = h("button", { class: "rm", type: "button", "aria-label": "Remove option", title: "Remove option (Ctrl+\\ in the option)", disabled: many <= MIN_OPTIONS, onclick: () => removeOption(card, i) }, svg(ICON.minus));
+      const rm = h("button", { class: "rm", type: "button", "aria-label": "Remove option", title: "Remove option (Ctrl+\\ in the option)", disabled: many <= MIN_OPTIONS, onclick: (ev) => { removeOption(card, i); if (ev.detail === 0) refocusAfterRemove(card, i); } }, svg(ICON.minus));
       card.listEl.append(h("li", { class: "opt" }, tick, text, rm));
     });
     autosizeAll(card.el);
@@ -538,36 +539,103 @@
     focusField(boxes[Math.min(at, boxes.length - 1)], "end"); // the option that took its place, or the new last one
   }
 
-  /** ↑ ↓ at the edge of a field go to the next / previous field; Ctrl+↑ Ctrl+↓ to the question of the next / previous card;
-   *  Ctrl+\ deletes the option or the question card the cursor is in. Returns true when the key was used. */
+  /** After an option was removed with the keyboard (Enter on its − button): the cursor goes to the − button that took its place,
+   *  or, when there are only the minimum number of options left (the buttons are off), to the text of that option. */
+  function refocusAfterRemove(card, at) {
+    const rms = Array.from(card.listEl.querySelectorAll(".rm"));
+    const k = Math.min(at, rms.length - 1);
+    if (rms[k] && !rms[k].disabled) rms[k].focus();
+    else focusField(card.listEl.querySelectorAll(".o-text")[k], "end");
+  }
+
+  function focusButton(btn) {
+    if (!btn || btn.disabled) return false;
+    btn.focus({ preventScroll: true });
+    btn.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+
+  /** The keys that move the cursor between the parts of a card (a computer keyboard). Returns true when the key was used.
+   *
+   *   in a text field   ↑ ↓ on the first / last line: previous / next field (question → options → explanation → next card)
+   *                     ← at the very start of an option: its ◯ box;  → at the very end of an option: its − button;
+   *                     → at the very end of the question: the 🗑 button
+   *   on ◯ or −         ↑ ↓: the same button of the previous / next option; above the first option: the question (from ◯)
+   *                     or the 🗑 button (from −); below the last option: the explanation
+   *                     → on ◯ and ← on −: back to the option text
+   *   on 🗑             ← back to the question; ↓ the first option's − button; ↑ the field above the card
+   *   anywhere          Ctrl+↓ / Ctrl+↑: the question of the next / previous card; Ctrl+\ in a text field: delete the option / card */
   function navigateByKey(e) {
-    const box = e.target;
-    if (!(box instanceof HTMLTextAreaElement) || !/\b(q-text|o-text|e-text)\b/.test(box.className)) return false;
-    const card = state.cards.find((c) => c.el.contains(box));
-    if (!card || e.isComposing || e.altKey || e.metaKey) return false;
-    const down = e.key === "ArrowDown";
-    const arrow = down || e.key === "ArrowUp";
-    if (e.ctrlKey && !e.shiftKey && arrow) {
+    const el = e.target;
+    if (!(el instanceof HTMLElement) || e.isComposing || e.altKey || e.metaKey) return false;
+    const kind = ["q-text", "o-text", "e-text", "tick", "rm", "del"].find((k) => el.classList.contains(k));
+    const card = kind && state.cards.find((c) => c.el.contains(el));
+    if (!card) return false;
+    const isText = el instanceof HTMLTextAreaElement;
+    const down = e.key === "ArrowDown", up = e.key === "ArrowUp";
+    const arrow = down || up;
+
+    if (e.ctrlKey && !e.shiftKey && arrow) { // the question of the next / previous card
       const cards = visibleCards();
       const to = cards[cards.indexOf(card) + (down ? 1 : -1)];
       if (to) focusField(to.qEl, "start");
-      return true; // also at the first / last card: the key does nothing
-    }
-    if (e.ctrlKey && !e.shiftKey && (e.key === "\\" || e.code === "Backslash")) {
-      if (e.repeat) return true;
-      if (box === card.qEl) deleteCardFromKeyboard(card);
-      else if (box.classList.contains("o-text")) deleteOptionFromKeyboard(card, box);
       return true;
     }
-    if (arrow && !e.ctrlKey && !e.shiftKey) {
-      const edges = caretEdges(box, down ? box.selectionEnd : box.selectionStart);
+    if (e.ctrlKey && !e.shiftKey && isText && (e.key === "\\" || e.code === "Backslash")) {
+      if (e.repeat) return true;
+      if (el === card.qEl) deleteCardFromKeyboard(card);
+      else if (kind === "o-text") deleteOptionFromKeyboard(card, el);
+      return true;
+    }
+    if (e.ctrlKey || e.shiftKey) return false;
+
+    const row = el.closest("li"); // the option a text field, ◯ or − belongs to
+    const rows = Array.from(card.listEl.children);
+    const at = rows.indexOf(row);
+    const fieldAbove = () => { // the field above the card's question: the explanation of the previous card
+      const cards = visibleCards();
+      const prev = cards[cards.indexOf(card) - 1];
+      if (prev) focusField(prev.eEl, "end");
+    };
+
+    if (isText) {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (el.selectionStart !== el.selectionEnd) return false; // a selection: the browser just collapses it
+        if (e.key === "ArrowLeft") return kind === "o-text" && el.selectionStart === 0 && focusButton(row.querySelector(".tick"));
+        if (el.selectionEnd !== el.value.length) return false;
+        if (kind === "o-text") return focusButton(row.querySelector(".rm"));
+        if (kind === "q-text") return focusButton(card.delEl);
+        return false;
+      }
+      if (!arrow) return false;
+      const edges = caretEdges(el, down ? el.selectionEnd : el.selectionStart);
       if (!(down ? edges.last : edges.first)) return false; // the caret still has a line to move to: the browser does it
       const fields = allFields();
-      const to = fields[fields.indexOf(box) + (down ? 1 : -1)];
+      const to = fields[fields.indexOf(el) + (down ? 1 : -1)];
       if (!to) return false; // the very first / last field
       focusField(to, down ? "start" : "end");
       return true;
     }
+
+    if (kind === "tick" || kind === "rm") {
+      const sel = kind === "tick" ? ".tick" : ".rm";
+      if (arrow) {
+        const to = rows[at + (down ? 1 : -1)];
+        if (to) focusButton(to.querySelector(sel)); // (a − button that is off can't be reached: the key just does nothing)
+        else if (down) focusField(card.eEl, "start");
+        else if (kind === "tick") focusField(card.qEl, "end");
+        else focusButton(card.delEl);
+        return true;
+      }
+      if (e.key === "ArrowRight" && kind === "tick") { focusField(row.querySelector(".o-text"), "start"); return true; }
+      if (e.key === "ArrowLeft" && kind === "rm") { focusField(row.querySelector(".o-text"), "end"); return true; }
+      return false;
+    }
+
+    // the 🗑 button of the card
+    if (e.key === "ArrowLeft") { focusField(card.qEl, "end"); return true; }
+    if (down) { if (!focusButton(rows[0].querySelector(".rm"))) focusField(rows[0].querySelector(".o-text"), "start"); return true; }
+    if (up) { fieldAbove(); return true; }
     return false;
   }
 
