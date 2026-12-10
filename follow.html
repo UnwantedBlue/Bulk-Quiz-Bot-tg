@@ -175,7 +175,7 @@
     else resolve(window.confirm(text));
   });
   const hue = (id) => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return x; };
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const plural = (n, word) => `${n} ${n === 1 ? word : word === "quiz" ? "quizzes" : word + "s"}`;
 
   async function call(path, body) {
     if (DEMO) return demoApi(path, body);
@@ -221,10 +221,10 @@
     return h("button", { class: `fbtn ${cls}`, type: "button", "aria-label": `${label} ${u.name}`, onclick: () => toggle(u, card) }, label);
   }
 
-  // followers: what kind (Link, View Originals, Snapshot), Update (a snapshot only) and Remove
+  // followers: what kind (Link, View Originals, Snapshot), Update (a snapshot or a link) and Remove
   function extraRow(u, card) {
     const row = h("div", { class: "extra" }, h("span", { class: `chip ${u.kind || ""}` }, KINDS[u.kind] || "Follower"), h("span", { class: "spacer" }));
-    if (u.kind === "snapshot") row.append(h("button", { class: "mini", type: "button", onclick: () => update(u, card) }, "Update"));
+    if (u.kind === "snapshot" || u.kind === "link") row.append(h("button", { class: "mini", type: "button", onclick: () => update(u, card) }, "Update"));
     row.append(h("button", { class: "mini danger", type: "button", onclick: () => removeFollower(u, card) }, "Remove"));
     return row;
   }
@@ -267,12 +267,17 @@
 
   async function update(u, card) {
     if (busy.has(u.id)) return;
+    if (u.kind === "link" && !(await confirmAsk(`Update ${u.name}? Everything they got from you is cleared and sent again, so their quizzes and folders match yours.`))) return;
     busy.add(u.id); card.classList.add("busy");
     const { json } = await call("/api/follow/update", { target: u.id });
     busy.delete(u.id);
     card.classList.remove("busy");
     if (!json || !json.ok) { toast((json && json.error) || "Something went wrong.", true); haptic("error"); return; }
     haptic("success");
+    if (json.resync) {
+      toast(`Updated: ${plural(json.added, "quiz")}` + (json.foldersCreated ? `, ${plural(json.foldersCreated, "folder")}` : "") + (json.leftOut ? ` (${json.leftOut} left out: their limit)` : ""));
+      return;
+    }
     toast(json.added ? `Sent ${plural(json.added, "new quiz")}` + (json.leftOut ? ` (${json.leftOut} left out: their limit)` : "") : "Nothing new to send");
   }
 
