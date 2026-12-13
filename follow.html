@@ -225,6 +225,7 @@
   function extraRow(u, card) {
     const row = h("div", { class: "extra" }, h("span", { class: `chip ${u.kind || ""}` }, KINDS[u.kind] || "Follower"), h("span", { class: "spacer" }));
     if (u.kind === "snapshot" || u.kind === "link") row.append(h("button", { class: "mini", type: "button", onclick: () => update(u, card) }, "Update"));
+    row.append(h("button", { class: "mini", type: "button", onclick: () => sendSort(u, card) }, "Send main sorting"));
     row.append(h("button", { class: "mini danger", type: "button", onclick: () => removeFollower(u, card) }, "Remove"));
     return row;
   }
@@ -279,6 +280,18 @@
       return;
     }
     toast(json.added ? `Sent ${plural(json.added, "new quiz")}` + (json.leftOut ? ` (${json.leftOut} left out: their limit)` : "") : "Nothing new to send");
+  }
+
+  // the follower is asked in their chat; their order changes only if they accept
+  async function sendSort(u, card) {
+    if (busy.has(u.id)) return;
+    busy.add(u.id); card.classList.add("busy");
+    const { json } = await call("/api/follow/sort", { target: u.id });
+    busy.delete(u.id);
+    card.classList.remove("busy");
+    if (!json || !json.ok) { toast((json && json.error) || "Something went wrong.", true); haptic("error"); return; }
+    haptic("success");
+    toast(`Sent. ${u.name} can accept or decline.`);
   }
 
   // ---------------------------------------------------------------------------------------------- listing
@@ -380,6 +393,7 @@
     if (!p) return reply({ ok: false, error: "I can't find that person." });
     if (path === "/api/follow/toggle") { p.rel = p.rel === "none" ? "requested" : "none"; return reply({ ok: true, rel: p.rel }); }
     if (path === "/api/follow/remove") { p.follower = null; return reply({ ok: true }); }
+    if (path === "/api/follow/sort") return reply({ ok: true });
     if (path === "/api/follow/update") return reply({ ok: true, added: 2, leftOut: 0 });
     return reply({ ok: false, error: "No such request." });
   }
