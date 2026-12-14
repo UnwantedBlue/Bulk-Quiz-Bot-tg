@@ -115,6 +115,13 @@
   .fab { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom)); width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; font-size: 28px; box-shadow: 0 3px 10px rgba(0, 0, 0, .28); z-index: 6; }
   .fab:active { filter: brightness(.9); }
   [hidden] { display: none !important; }
+  .avatar { cursor: pointer; }
+  .score { flex: none; padding: 8px 14px; border-radius: 18px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  body.testing #feed, body.testing #searchBox, body.testing #fab, body.testing #saveAll, body.testing #empty, body:not(.testing) #test, body:not(.testing) #score { display: none !important; }
+  #test .card { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .t-opt { display: flex; gap: 10px; width: 100%; text-align: left; padding: 9px 8px; border-radius: 10px; white-space: pre-wrap; }
+  .t-opt.picked { box-shadow: inset 0 0 0 2px var(--accent); }
+  .t-opt.right { background: rgba(46,164,79,.18); } .t-opt.wrong { background: rgba(217,58,58,.18); }
 </style>
 </head>
 <body>
@@ -122,6 +129,7 @@
   <div class="chat-head">
     <div class="avatar" id="avatar">?</div>
     <div class="chat-title"><b id="title">Question editor</b><small id="subtitle">Loading…</small></div>
+    <span class="score" id="score" role="status"></span>
     <button class="save-all" id="saveAll" type="button" disabled hidden title="Save every changed and every new question (Ctrl+S)">Save changes</button>
   </div>
   <label class="search" id="searchBox">
@@ -132,6 +140,7 @@
 </div>
 
 <main class="feed" id="feed"></main>
+<main class="feed" id="test"></main>
 <div class="state" id="state"><div class="spin" style="margin:0 auto 12px"></div><p>Loading…</p></div>
 <button class="fab" id="fab" type="button" hidden aria-label="Add question" title="Add question (Ctrl+N)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <div class="toast" id="toast" role="status"></div>
@@ -379,7 +388,10 @@
 
   function renumber() {
     state.cards.forEach((c, i) => { c.numEl.textContent = `Quiz · question ${i + 1} of ${state.cards.length}` + (c.isNew ? " · new, not saved yet" : ""); });
-    $("subtitle").textContent = `${state.cards.length} question${state.cards.length === 1 ? "" : "s"} · negative marking ${state.quiz.negMark > 0 ? "−" + state.quiz.negMark : "off"}`;
+    const q = state.quiz;
+    const shuffleName = { none: "no shuffle", questions: "questions shuffled", options: "options shuffled", both: "shuffle both" }[q.shuffle || "both"] || "shuffle both";
+    const timer = q.timeLimit === 0 ? "no timer" : q.timeLimit > 0 ? `${q.timeLimit} sec` : null; // (the demo quiz has no timer setting)
+    $("subtitle").textContent = `${state.cards.length} question${state.cards.length === 1 ? "" : "s"} · ${timer ? timer + " · " : ""}${shuffleName} · negative marking ${q.negMark > 0 ? "−" + q.negMark : "off"}`;
   }
 
   function addOption(card) {
@@ -642,6 +654,7 @@
   // ------------------------------------------------------------------------- new question, "Save changes"
   /** A new, empty question card at the bottom (the + button, or Ctrl+N). */
   function addNewCard() {
+    if (document.body.classList.contains("testing")) return;
     if (!state.quiz || state.savingAll) return;
     if (state.cards.length >= MAX_QUESTIONS) return toast(`A quiz can have at most ${MAX_QUESTIONS} questions.`, true);
     if (state.term) { state.term = ""; $("search").value = ""; $("searchBox").classList.remove("has-text"); } // or the new card could be hidden
@@ -759,6 +772,71 @@
     // The browser's own "save this page" is always suppressed.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === "s") { e.preventDefault(); if (!e.repeat && !$("saveAll").hidden) saveAll(); }
   });
+
+  // ------------------------------------------------------------------ quiz view: tap the avatar to try the quiz
+  // Uses the questions as they are on screen, saved or not. Nothing here changes them.
+  const make = (tag, cls, text) => { const n = document.createElement(tag); n.className = cls; if (text != null) n.textContent = text; return n; };
+  function startTest() {
+    const neg = state.quiz.negMark > 0 ? state.quiz.negMark : 0;
+    const qs = state.cards.map((c) => c.q).filter((q) => q.text.trim() && q.correct.length && q.options.filter((o) => o.trim()).length > 1);
+    let right = 0, wrong = 0;
+    const paint = () => {
+      $("score").textContent = `${Math.round((right - wrong * neg) * 100) / 100} / ${qs.length}`;
+      $("subtitle").textContent = `${right} right, ${wrong} wrong, ${qs.length - right - wrong} left`;
+    };
+    $("test").replaceChildren(...qs.map((q, i) => {
+      const box = make("section", "card");
+      box.append(make("div", "tag", `${i + 1} of ${qs.length}${q.correct.length > 1 ? ", pick all that apply" : ""}`), make("div", "q-text", q.text));
+      const picked = new Set(), buttons = new Map();
+      const check = make("button", "add", "Check answer");
+      let done = false;
+      const grade = () => {
+        done = true;
+        const ok = picked.size === q.correct.length && q.correct.every((n) => picked.has(n));
+        ok ? right++ : wrong++;
+        buttons.forEach((b, n) => {
+          b.classList.remove("picked");
+          const good = q.correct.includes(n);
+          if (!good && !picked.has(n)) return;
+          b.classList.add(good ? "right" : "wrong");
+          b.prepend(good ? "✓ " : "✕ ");
+        });
+        check.remove();
+        if (q.explanation) box.append(make("div", "expl", q.explanation));
+        paint();
+      };
+      q.options.forEach((text, n) => {
+        if (!text.trim()) return;
+        const b = make("button", "t-opt", text);
+        b.type = "button";
+        b.onclick = () => {
+          if (done) return;
+          if (q.correct.length === 1) { picked.add(n); return grade(); }
+          picked.has(n) ? picked.delete(n) : picked.add(n);
+          b.classList.toggle("picked");
+          check.disabled = !picked.size;
+        };
+        buttons.set(n, b);
+        box.append(b);
+      });
+      if (q.correct.length > 1) { check.type = "button"; check.disabled = true; check.onclick = grade; box.append(check); }
+      return box;
+    }));
+    paint();
+  }
+  function toggleTest() {
+    if (!state.quiz || state.savingAll) return;
+    const on = document.body.classList.toggle("testing");
+    $("avatar").textContent = on ? "✎" : Array.from(state.quiz.name.trim())[0] || "?";
+    if (on) { if (document.activeElement) document.activeElement.blur(); startTest(); }
+    else { $("test").replaceChildren(); renumber(); autosizeAll(); }
+    window.scrollTo(0, 0);
+  }
+  $("avatar").setAttribute("role", "button");
+  $("avatar").setAttribute("aria-label", "Switch between editing and trying the quiz");
+  $("avatar").tabIndex = 0;
+  $("avatar").onclick = toggleTest;
+  $("avatar").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleTest(); } };
 
   if (tg) { try { tg.ready(); tg.expand(); tg.setHeaderColor && tg.setHeaderColor("secondary_bg_color"); } catch (_) {} }
   load();
