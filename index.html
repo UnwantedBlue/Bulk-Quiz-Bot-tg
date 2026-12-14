@@ -65,6 +65,7 @@
     transition: box-shadow .15s, opacity .2s, transform .2s;
   }
   .card.dirty { box-shadow: 0 0 0 2px var(--accent), 0 1px 2px rgba(0, 0, 0, .12); }
+  .card.marked { outline: 3px dashed var(--danger); outline-offset: -3px; } /* one end of a range to delete (Ctrl+Shift+C) */
   .card.leaving { opacity: 0; transform: scale(.96); }
   .card.new .save, .card.new.dirty .save { display: none; } /* a new question is saved with "Save changes" at the top */
   .card[hidden] { display: none; }
@@ -268,6 +269,12 @@
       qs.push(...adds);
       return { status: 200, json: { ok: true, edits: edits.map((e) => norm(e.question)), added: adds, firstNewIndex, notified: false } };
     }
+    if (path === "/api/questions/delete") {
+      if (body.items.length >= qs.length) return { status: 400, json: { ok: false, error: "A quiz needs at least one question, so they can't all be deleted." } };
+      const gone = new Set(body.items.map((x) => x.index));
+      demoQuiz.questions = qs.filter((_, n) => !gone.has(n));
+      return { status: 200, json: { ok: true, notified: false } };
+    }
     const i = body.index;
     if (path === "/api/question/save") {
       const q = norm(body.question), p = problemOf(q);
@@ -285,7 +292,7 @@
   const inOrder = (fn) => { const run = queue.then(fn, fn); queue = run.then(() => {}, () => {}); return run; };
 
   // ----------------------------------------------------------------------------------------------- the model
-  const state = { quiz: null, cards: [], nextUid: 1, term: "", savingAll: false };
+  const state = { quiz: null, cards: [], nextUid: 1, term: "", savingAll: false, markUid: null, asking: false };
 
   // A card is "new" until the quiz has it: it has no server position (sid) and nothing to compare with (orig).
   const isBlank = (q) => { const n = norm(q); return !n.text && !n.explanation && n.options.every((o) => !o); };
@@ -493,6 +500,76 @@
     haptic("error");
     if (status === 409) { await alertUser(json.error); return load(true, state.cards.filter((c) => c.isNew && !isBlank(c.q))); }
     toast((json && json.error) || "Could not delete.", true);
+  }
+
+  // ------------------------------------------------------------------------------------- deleting many at once
+  /** Ctrl+Shift+X: this question and every one after it. Ctrl+Shift+C: mark one end of a range, then the other. */
+  async function deleteRange(from, to) {
+    if (state.asking || state.savingAll) return;
+    if (state.cards.some((c) => c.saving)) return toast("One moment, a question is still being saved.");
+    const a = state.cards.indexOf(from), b = state.cards.indexOf(to);
+    if (a < 0 || b < 0) return;
+    const first = Math.min(a, b), last = Math.max(a, b);
+    const doomed = state.cards.slice(first, last + 1);
+    const saved = doomed.filter((c) => !c.isNew);
+    if (saved.length && saved.length === state.cards.filter((c) => !c.isNew).length) {
+      return toast("A quiz needs at least one question, so they can't all be deleted.", true);
+    }
+    const hidden = doomed.filter((c) => c.el.hidden).length; // the range follows the quiz, not the search
+    const which = first === last ? `question ${first + 1}` : `questions ${first + 1}–${last + 1} (${doomed.length})`;
+    state.asking = true;
+    const ok = await confirmAsk(`Delete ${which}?` + (hidden ? ` ${hidden} of them are hidden by your search.` : "") + (saved.length ? " Saved ones are sent to your chat." : ""));
+    state.asking = false;
+    if (!ok || state.savingAll) return;
+
+    let json = { ok: true }, status = 200;
+    if (saved.length) {
+      state.savingAll = true; // nothing else is saved or added while the positions are changing
+      updateSaveAll();
+      ({ status, json } = await inOrder(async () => {
+        const res = await call("/api/questions/delete", { quizId, items: saved.map((c) => ({ index: c.sid, original: c.orig })) });
+        if (res.json && res.json.ok) { // the questions after the gap move up, before anything else is sent
+          const gone = saved.map((c) => c.sid);
+          for (const c of state.cards) if (c.sid != null) c.sid -= gone.filter((s) => s < c.sid).length;
+        }
+        return res;
+      }));
+      state.savingAll = false;
+    }
+    if (!json || !json.ok) {
+      haptic("error");
+      updateSaveAll();
+      if (status === 409) { await alertUser(json.error); return load(true, state.cards.filter((c) => c.isNew && !isBlank(c.q))); }
+      return toast((json && json.error) || "Could not delete.", true);
+    }
+    const removed = new Set(doomed);
+    state.cards = state.cards.filter((c) => !removed.has(c));
+    for (const c of doomed) c.el.remove();
+    state.markUid = null;
+    for (const c of state.cards) c.el.classList.remove("marked");
+    renumber(); applySearch(); setClosingConfirmation();
+    const next = visibleCards().find((c) => state.cards.indexOf(c) >= first) || visibleCards().pop();
+    if (next) focusField(next.qEl, "end");
+    haptic("success");
+    toast(`Deleted ${doomed.length} question${doomed.length === 1 ? "" : "s"} ✓` + (json.notified ? "  Sent to your chat" : ""));
+  }
+
+  function markForRange(card) {
+    const marked = state.cards.find((c) => c.uid === state.markUid);
+    if (marked && marked !== card) return deleteRange(marked, card);
+    state.markUid = marked ? null : card.uid; // the same card again takes the mark off
+    card.el.classList.toggle("marked", !marked);
+    toast(marked ? "Mark removed" : `Question ${state.cards.indexOf(card) + 1} marked. Press Ctrl+Shift+C in another one to delete the range.`);
+  }
+
+  function rangeKey(e) {
+    if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || (e.code !== "KeyX" && e.code !== "KeyC")) return false;
+    const el = e.target;
+    if (!(el instanceof HTMLTextAreaElement)) return false;
+    const card = state.cards.find((c) => c.el.contains(el));
+    if (!card) return false;
+    if (!e.repeat) e.code === "KeyX" ? deleteRange(card, state.cards[state.cards.length - 1]) : markForRange(card);
+    return true;
   }
 
   // ------------------------------------------------------------------------------------ keyboard navigation
@@ -765,7 +842,7 @@
   $("fab").addEventListener("click", addNewCard);
   $("saveAll").addEventListener("click", saveAll);
   document.addEventListener("keydown", (e) => {
-    if (navigateByKey(e)) { e.preventDefault(); return; }
+    if (rangeKey(e) || navigateByKey(e)) { e.preventDefault(); return; }
     // Ctrl+N (Cmd+N on a Mac): a new question. Some browsers keep this shortcut for themselves; the + button always works.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === "n") { e.preventDefault(); addNewCard(); }
     // Ctrl+S (Cmd+S on a Mac): the same as "Save changes", also while typing in a field (edits are kept as you type).
@@ -778,7 +855,8 @@
   const make = (tag, cls, text) => { const n = document.createElement(tag); n.className = cls; if (text != null) n.textContent = text; return n; };
   function startTest() {
     const neg = state.quiz.negMark > 0 ? state.quiz.negMark : 0;
-    const qs = state.cards.map((c) => c.q).filter((q) => q.text.trim() && q.correct.length && q.options.filter((o) => o.trim()).length > 1);
+    const usable = state.cards.filter(({ q }) => q.text.trim() && q.correct.length && q.options.filter((o) => o.trim()).length > 1);
+    const qs = usable.map((c) => c.q);
     let right = 0, wrong = 0;
     const paint = () => {
       $("score").textContent = `${Math.round((right - wrong * neg) * 100) / 100} / ${qs.length}`;
@@ -786,6 +864,7 @@
     };
     $("test").replaceChildren(...qs.map((q, i) => {
       const box = make("section", "card");
+      box.dataset.uid = usable[i].uid; // the same mark the editor's card has, to keep your place between the two
       box.append(make("div", "tag", `${i + 1} of ${qs.length}${q.correct.length > 1 ? ", pick all that apply" : ""}`), make("div", "q-text", q.text));
       const picked = new Set(), buttons = new Map();
       const check = make("button", "add", "Check answer");
@@ -824,13 +903,52 @@
     }));
     paint();
   }
+  // Switching views keeps your place. The same question is taller in one view than in the other, so a pixel offset
+  // would land somewhere else: what is remembered is the question under the top bar and how far into it you are.
+  const barBottom = () => document.querySelector(".top").getBoundingClientRect().bottom;
+  const shownCards = () => [...(document.body.classList.contains("testing") ? $("test") : feed).querySelectorAll(":scope > .card:not([hidden])")];
+  let lastSwitch = null; // { from: the place left in the other view, to: the place shown in this one }
+
+  function currentPlace() {
+    if (window.scrollY <= 0) return null; // at the very top
+    const line = barBottom();
+    for (const el of shownCards()) {
+      const r = el.getBoundingClientRect();
+      if (r.bottom > line + 1) return { uid: Number(el.dataset.uid), top: r.top - line, height: r.height };
+    }
+    return null;
+  }
+
+  function goToPlace(place, done) {
+    const cards = place ? shownCards() : [];
+    // a question this view doesn't show (unfinished, or filtered by the search): take the next one it does
+    const el = cards.find((c) => Number(c.dataset.uid) >= (place && place.uid)) || cards[cards.length - 1];
+    if (!el) { window.scrollTo(0, 0); return done(); }
+    const settle = () => {
+      const r = el.getBoundingClientRect();
+      let want = 14; // another question than the remembered one: show it from its start
+      if (Number(el.dataset.uid) === place.uid) want = place.top >= 0 ? place.top : (place.top / place.height) * r.height;
+      window.scrollBy(0, r.top - barBottom() - want);
+    };
+    // again on the next frames: off-screen cards only get their real height once they are near the screen
+    settle();
+    requestAnimationFrame(() => { settle(); requestAnimationFrame(() => { settle(); done(); }); });
+  }
+
   function toggleTest() {
     if (!state.quiz || state.savingAll) return;
+    const here = currentPlace();
+    // not scrolled since the last switch: go back exactly where you came from
+    // (compared by what is on screen: the raw scrollY shifts by itself as off-screen cards get their real height)
+    const to = lastSwitch && lastSwitch.to;
+    const untouched = lastSwitch && (to && here ? to.uid === here.uid && Math.abs(to.top - here.top) < 3 : to === here);
+    const target = untouched ? lastSwitch.from : here;
     const on = document.body.classList.toggle("testing");
     $("avatar").textContent = on ? "✎" : Array.from(state.quiz.name.trim())[0] || "?";
     if (on) { if (document.activeElement) document.activeElement.blur(); startTest(); }
     else { $("test").replaceChildren(); renumber(); autosizeAll(); }
-    window.scrollTo(0, 0);
+    lastSwitch = null;
+    goToPlace(target, () => { lastSwitch = { from: here, to: currentPlace() }; });
   }
   $("avatar").setAttribute("role", "button");
   $("avatar").setAttribute("aria-label", "Switch between editing and trying the quiz");

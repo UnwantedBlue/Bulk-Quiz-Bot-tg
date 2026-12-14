@@ -24,7 +24,7 @@
   .title { min-width: 0; flex: 1; }
   .title b, .title small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title small { color: var(--hint); font-size: 13px; }
-  .score { flex: none; padding: 8px 14px; border-radius: 18px; background: var(--accent); color: var(--accent-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .score { flex: none; padding: 8px 14px; border-radius: 18px; background: var(--accent); color: var(--accent-text); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
   main { max-width: 640px; margin: 0 auto; padding: 14px 12px 0; display: flex; flex-direction: column; gap: 14px; }
   .card { background: var(--bg); border-radius: 18px 18px 18px 5px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.12); overflow-wrap: anywhere; white-space: pre-wrap; }
   .num { font-size: 12px; color: var(--hint); }
@@ -38,15 +38,22 @@
   .check:disabled { opacity: .4; }
   .expl { margin-top: 10px; padding: 8px 10px; border-radius: 12px; background: var(--soft); font-size: 15px; }
   .state { text-align: center; padding: 40px 20px; color: var(--hint); }
+  .send { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; background: var(--soft); color: var(--accent); display: grid; place-items: center; }
+  .send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .send:disabled { opacity: .4; }
+  .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: 88vw; padding: 10px 16px; border-radius: 14px; background: rgba(30,34,40,.94); color: #fff; font-size: 14px; text-align: center; z-index: 10; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <header class="top">
   <div class="avatar" id="avatar">?</div>
   <div class="title"><b id="title">Quiz</b><small id="sub">Loading…</small></div>
+  <button class="send" id="send" type="button" title="Send the wrong and unanswered questions to your chat as polls" aria-label="Send to chat" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 10.5l7 3 3 7L21 3zM10 13.5 21 3"/></svg></button>
   <div class="score" id="score" role="status" aria-label="Score" hidden></div>
 </header>
 <main id="feed"></main>
+<div class="toast" id="toast" role="status" hidden></div>
 <script>
 (() => {
   "use strict";
@@ -62,6 +69,14 @@
   };
   const fmt = (x) => String(Math.round(x * 100) / 100);
   let total = 0, neg = 0, right = 0, wrong = 0;
+  const solved = new Set(); // positions of the questions answered correctly: Send leaves these out
+  let toastTimer;
+  function toast(text) {
+    $("toast").textContent = text;
+    $("toast").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $("toast").hidden = true; }, 3500);
+  }
 
   function paintScore() {
     $("score").textContent = `${fmt(right - wrong * neg)} / ${total}`;
@@ -96,6 +111,7 @@
       done = true;
       const ok = picked.size === q.correct.length && q.correct.every((n) => picked.has(n));
       ok ? right++ : wrong++;
+      if (ok) solved.add(i);
       buttons.forEach((b, n) => {
         b.disabled = true;
         b.classList.remove("picked");
@@ -136,6 +152,40 @@
     $("score").hidden = false;
     paintScore();
     $("feed").append(...quiz.questions.map(card));
+
+    // Send works like Fetch: the wrong and unanswered questions go to the chat as open polls
+    $("send").hidden = false;
+    $("send").onclick = async () => {
+      const items = quiz.questions.map((question, i) => ({ n: i + 1, question })).filter((_, i) => !solved.has(i));
+      if (!items.length) return toast("Nothing to send: every question is correct.");
+      $("send").disabled = true;
+      try {
+        const res = await fetch(api + "/api/play/fetch", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ initData: tg.initData, quizId: params.get("q"), total, items }),
+        });
+        const data = await res.json();
+        toast(data.ok ? `Sending ${data.count} poll${data.count === 1 ? "" : "s"} to your chat ✓` : data.error);
+      } catch (_) {
+        toast("Can’t reach the bot’s server. Check your connection and try again.");
+      }
+      $("send").disabled = false;
+    };
+
+    // ten taps on the score start the quiz again (a pause of 2 seconds starts the count over)
+    let taps = 0, lastTap = 0;
+    $("score").onclick = () => {
+      const now = Date.now();
+      taps = now - lastTap < 2000 ? taps + 1 : 1;
+      lastTap = now;
+      if (taps < 10) return;
+      taps = 0; right = 0; wrong = 0;
+      solved.clear();
+      $("feed").replaceChildren(...quiz.questions.map(card));
+      paintScore();
+      window.scrollTo(0, 0);
+      try { tg.HapticFeedback.notificationOccurred("success"); } catch (_) {}
+    };
   }
 
   if (tg) { try { tg.ready(); tg.expand(); tg.setHeaderColor("secondary_bg_color"); } catch (_) {} }
