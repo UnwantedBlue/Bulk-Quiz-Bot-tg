@@ -76,7 +76,7 @@
   };
   const fmt = (x) => String(Math.round(x * 100) / 100);
   let total = 0, neg = 0, right = 0, wrong = 0;
-  let quizId = params.get("q"), trimmed = false; // trimmed: a ✪ quiz, where an answered question can be opened again
+  let quizId = params.get("q"), trimmed = false; // trimmed: a ✪ quiz
   let items = []; // { q, ok: null | true | false, collapsed, el }
   let toastTimer;
   function toast(text) {
@@ -116,9 +116,8 @@
       return b;
     });
 
-    // ✪ quizzes: three quick taps on the options of an answered question open it up again
+    // three quick taps on the options of an answered question open it up again
     function reopenTap() {
-      if (!trimmed) return;
       const now = Date.now();
       taps = now - lastTap < 1500 ? taps + 1 : 1;
       lastTap = now;
