@@ -51,10 +51,10 @@
 <body>
 <header class="top">
   <div class="avatar" id="avatar">?</div>
-  <div class="title"><b><span id="title">Quiz</span><span id="mark" hidden>☒</span></b></div>
-  <button class="act del" id="del" type="button" title="Delete this ☒ quiz" aria-label="Delete this quiz" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
+  <div class="title"><b><span id="title">Quiz</span><span id="mark" hidden>✪</span></b></div>
+  <button class="act del" id="del" type="button" title="Delete this ✪ quiz" aria-label="Delete this quiz" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
   <button class="act" id="collapse" type="button" title="Collapse: hide the questions answered correctly" aria-label="Collapse" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3l5 5 5-5M7 21l5-5 5 5M4 12h16"/></svg></button>
-  <button class="act" id="save" type="button" title="Save the questions shown here as a ☒ quiz" aria-label="Save" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zM8 3v6h7V3M8 21v-7h8v7"/></svg></button>
+  <button class="act" id="save" type="button" title="Save the questions shown here as a ✪ quiz" aria-label="Save" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zM8 3v6h7V3M8 21v-7h8v7"/></svg></button>
   <button class="act" id="send" type="button" title="Send the wrong and unanswered questions to your chat as polls" aria-label="Send to chat" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 10.5l7 3 3 7L21 3zM10 13.5 21 3"/></svg></button>
   <div class="score" id="score" role="status" aria-label="Score" hidden></div>
   <small class="sub" id="sub">Loading…</small>
@@ -76,7 +76,7 @@
   };
   const fmt = (x) => String(Math.round(x * 100) / 100);
   let total = 0, neg = 0, right = 0, wrong = 0;
-  let quizId = params.get("q"), trimmed = false; // trimmed: a ☒ quiz, where an answered question can be opened again
+  let quizId = params.get("q"), trimmed = false; // trimmed: a ✪ quiz, where an answered question can be opened again
   let items = []; // { q, ok: null | true | false, collapsed, el }
   let toastTimer;
   function toast(text) {
@@ -116,7 +116,7 @@
       return b;
     });
 
-    // ☒ quizzes: three quick taps on the options of an answered question open it up again
+    // ✪ quizzes: three quick taps on the options of an answered question open it up again
     function reopenTap() {
       if (!trimmed) return;
       const now = Date.now();
@@ -184,7 +184,7 @@
   }
 
   function showName(name) {
-    const plain = name.replace(/\s*☒\s*$/, ""); // the mark is shown beside the name, so a long name can't hide it
+    const plain = name.replace(/\s*✪\s*$/, ""); // the mark is shown beside the name, so a long name can't hide it
     $("title").textContent = plain;
     $("mark").hidden = !trimmed || plain === name;
     $("avatar").textContent = Array.from(name)[0] || "?";
@@ -214,17 +214,17 @@
     if (anchor) window.scrollBy(0, anchor.el.getBoundingClientRect().top - before);
   }
 
-  // Save keeps what is on the page (so: collapse first to leave the correct ones out) and carries on in the ☒ quiz
+  // Save keeps what is on the page (so: collapse first to leave the correct ones out) and carries on in the ✪ quiz
   async function save(replace) {
     const kept = items.filter((item) => !item.collapsed);
-    if (!kept.length) return toast("Nothing left to save." + (trimmed ? " You can delete this ☒ quiz." : ""));
+    if (!kept.length) return toast("Nothing left to save." + (trimmed ? " You can delete this ✪ quiz." : ""));
     $("save").disabled = true;
     const data = await call("/api/play/save", {
       quizId, replace, picks: kept.map(({ q }) => ({ i: q.i, text: q.text, options: q.options })),
     });
     $("save").disabled = false;
     if (data.exists) {
-      const yes = await askToConfirm(`You already have a ☒ copy with ${data.count} question${data.count === 1 ? "" : "s"}. Replace it with the ${kept.length} shown here?`);
+      const yes = await askToConfirm(`You already have a ✪ copy with ${data.count} question${data.count === 1 ? "" : "s"}. Replace it with the ${kept.length} shown here?`);
       return yes && save(true);
     }
     if (!data.ok) return toast(data.error);
@@ -235,7 +235,7 @@
     trimmed = true;
     showName(data.name);
     $("del").hidden = false;
-    try { // a reload now opens the ☒ quiz
+    try { // a reload now opens the ✪ quiz
       const url = new URL(location.href);
       url.searchParams.set("q", quizId);
       history.replaceState(null, "", url);
@@ -245,14 +245,14 @@
   }
 
   async function remove() {
-    if (!(await askToConfirm("Delete this ☒ quiz? The original quiz stays."))) return;
+    if (!(await askToConfirm("Delete this ✪ quiz? The original quiz stays."))) return;
     $("del").disabled = true;
     const data = await call("/api/play/delete", { quizId });
     $("del").disabled = false;
     if (!data.ok) return toast(data.error);
     for (const id of ["del", "collapse", "save", "send", "score"]) $(id).hidden = true;
     $("sub").textContent = "Deleted";
-    $("feed").replaceChildren(el("p", "state", "This ☒ quiz was deleted. You can close this page."));
+    $("feed").replaceChildren(el("p", "state", "This ✪ quiz was deleted. You can close this page."));
     haptic("success");
   }
 
