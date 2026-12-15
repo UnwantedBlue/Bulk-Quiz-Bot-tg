@@ -15,15 +15,17 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body { margin: 0; background: var(--bg2); color: var(--text); padding-bottom: calc(24px + env(safe-area-inset-bottom));
     font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Bengali", sans-serif; }
-  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
-  button:disabled { cursor: default; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
+  button:disabled, .opt.done { cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent); }
-  .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; background: var(--bg);
+  .top { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; background: var(--bg);
     box-shadow: 0 1px 0 var(--line); padding: calc(10px + env(safe-area-inset-top)) 14px 10px; }
   .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; font-weight: 600; flex: none; }
   .title { min-width: 0; flex: 1; }
-  .title b, .title small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title small { color: var(--hint); font-size: 13px; }
+  .title b { display: flex; gap: 4px; white-space: nowrap; }
+  .title b span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .sub { flex-basis: 100%; color: var(--hint); font-size: 13px; }
+  @media (max-width: 480px) { .avatar { display: none; } }
   .score { flex: none; padding: 8px 14px; border-radius: 18px; background: var(--accent); color: var(--accent-text); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
   main { max-width: 640px; margin: 0 auto; padding: 14px 12px 0; display: flex; flex-direction: column; gap: 14px; }
   .card { background: var(--bg); border-radius: 18px 18px 18px 5px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.12); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -38,9 +40,10 @@
   .check:disabled { opacity: .4; }
   .expl { margin-top: 10px; padding: 8px 10px; border-radius: 12px; background: var(--soft); font-size: 15px; }
   .state { text-align: center; padding: 40px 20px; color: var(--hint); }
-  .send { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; background: var(--soft); color: var(--accent); display: grid; place-items: center; }
-  .send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .send:disabled { opacity: .4; }
+  .act { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 50%; background: var(--soft); color: var(--accent); display: grid; place-items: center; }
+  .act svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .act.del { color: var(--bad); }
+  .act:disabled { opacity: .4; }
   .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: 88vw; padding: 10px 16px; border-radius: 14px; background: rgba(30,34,40,.94); color: #fff; font-size: 14px; text-align: center; z-index: 10; }
   [hidden] { display: none !important; }
 </style>
@@ -48,9 +51,13 @@
 <body>
 <header class="top">
   <div class="avatar" id="avatar">?</div>
-  <div class="title"><b id="title">Quiz</b><small id="sub">Loading…</small></div>
-  <button class="send" id="send" type="button" title="Send the wrong and unanswered questions to your chat as polls" aria-label="Send to chat" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 10.5l7 3 3 7L21 3zM10 13.5 21 3"/></svg></button>
+  <div class="title"><b><span id="title">Quiz</span><span id="mark" hidden>☒</span></b></div>
+  <button class="act del" id="del" type="button" title="Delete this ☒ quiz" aria-label="Delete this quiz" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
+  <button class="act" id="collapse" type="button" title="Collapse: hide the questions answered correctly" aria-label="Collapse" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3l5 5 5-5M7 21l5-5 5 5M4 12h16"/></svg></button>
+  <button class="act" id="save" type="button" title="Save the questions shown here as a ☒ quiz" aria-label="Save" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zM8 3v6h7V3M8 21v-7h8v7"/></svg></button>
+  <button class="act" id="send" type="button" title="Send the wrong and unanswered questions to your chat as polls" aria-label="Send to chat" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 10.5l7 3 3 7L21 3zM10 13.5 21 3"/></svg></button>
   <div class="score" id="score" role="status" aria-label="Score" hidden></div>
+  <small class="sub" id="sub">Loading…</small>
 </header>
 <main id="feed"></main>
 <div class="toast" id="toast" role="status" hidden></div>
@@ -69,7 +76,8 @@
   };
   const fmt = (x) => String(Math.round(x * 100) / 100);
   let total = 0, neg = 0, right = 0, wrong = 0;
-  const solved = new Set(); // positions of the questions answered correctly: Send leaves these out
+  let quizId = params.get("q"), trimmed = false; // trimmed: a ☒ quiz, where an answered question can be opened again
+  let items = []; // { q, ok: null | true | false, collapsed, el }
   let toastTimer;
   function toast(text) {
     $("toast").textContent = text;
@@ -84,19 +92,20 @@
     $("sub").textContent = `${right} right, ${wrong} wrong, ${left} left` + (neg ? ` (−${fmt(neg)} per wrong)` : "");
   }
 
-  function card(q, i) {
+  function card(item) {
+    const { q } = item;
     const box = el("section", "card");
-    box.append(el("div", "num", `${i + 1} of ${total}` + (q.correct.length > 1 ? ", pick all that apply" : "")), el("div", "q", q.text));
+    box.append(el("div", "num", `${item.n} of ${total}` + (q.correct.length > 1 ? ", pick all that apply" : "")), el("div", "q", q.text));
     const multi = q.correct.length > 1;
     const picked = new Set();
     const check = el("button", "check", "Check answer");
-    let done = false;
+    let done = false, taps = 0, lastTap = 0;
     const buttons = q.options.map((text, n) => {
       const b = el("button", "opt");
       b.type = "button";
       b.append(el("span", "tick"), el("span", "", text));
       b.onclick = () => {
-        if (done) return;
+        if (done) return reopenTap();
         if (!multi) { picked.add(n); return grade(); }
         picked.has(n) ? picked.delete(n) : picked.add(n);
         b.classList.toggle("picked");
@@ -107,13 +116,29 @@
       return b;
     });
 
+    // ☒ quizzes: three quick taps on the options of an answered question open it up again
+    function reopenTap() {
+      if (!trimmed) return;
+      const now = Date.now();
+      taps = now - lastTap < 1500 ? taps + 1 : 1;
+      lastTap = now;
+      if (taps < 3) return;
+      item.ok ? right-- : wrong--;
+      item.ok = null;
+      const fresh = card(item);
+      item.el.replaceWith(fresh);
+      item.el = fresh;
+      paintScore();
+      haptic("warning");
+    }
+
     function grade() {
       done = true;
       const ok = picked.size === q.correct.length && q.correct.every((n) => picked.has(n));
       ok ? right++ : wrong++;
-      if (ok) solved.add(i);
+      item.ok = ok;
       buttons.forEach((b, n) => {
-        b.disabled = true;
+        b.classList.add("done"); // not disabled: a disabled button would swallow the three taps
         b.classList.remove("picked");
         const good = q.correct.includes(n);
         if (!good && !picked.has(n)) return;
@@ -123,7 +148,7 @@
       });
       check.remove();
       if (q.explanation) box.append(el("div", "expl", q.explanation));
-      try { tg.HapticFeedback.notificationOccurred(ok ? "success" : "error"); } catch (_) {}
+      haptic(ok ? "success" : "error");
       paintScore();
     }
 
@@ -136,41 +161,131 @@
     return box;
   }
 
-  async function load() {
-    if (!tg || !tg.initData || !api || !params.get("q")) throw new Error("Open this from the bot: send /open and choose a quiz.");
-    const res = await fetch(api + "/api/play", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ initData: tg.initData, quizId: params.get("q") }),
+  const haptic = (kind) => { try { tg.HapticFeedback.notificationOccurred(kind); } catch (_) {} };
+
+  function askToConfirm(message) {
+    return new Promise((resolve) => {
+      if (tg.showConfirm && (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.2"))) tg.showConfirm(message, resolve);
+      else resolve(window.confirm(message));
     });
-    const data = await res.json();
+  }
+
+  /** A request to the bot's server, always answered with { ok, ... }. */
+  async function call(path, body) {
+    try {
+      const res = await fetch(api + path, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ initData: tg.initData, ...body }),
+      });
+      return await res.json();
+    } catch (_) {
+      return { ok: false, error: "Can’t reach the bot’s server. Check your connection and try again." };
+    }
+  }
+
+  function showName(name) {
+    const plain = name.replace(/\s*☒\s*$/, ""); // the mark is shown beside the name, so a long name can't hide it
+    $("title").textContent = plain;
+    $("mark").hidden = !trimmed || plain === name;
+    $("avatar").textContent = Array.from(name)[0] || "?";
+  }
+
+  function emptyNote() {
+    if (!$("feed").querySelector(".card")) $("feed").replaceChildren(el("p", "state", "Every question here is answered correctly. Nothing is left."));
+  }
+
+  function rebuild() {
+    right = 0; wrong = 0;
+    total = items.length;
+    items.forEach((item, k) => { item.n = k + 1; item.ok = null; item.collapsed = false; item.el = card(item); });
+    $("feed").replaceChildren(...items.map((item) => item.el));
+    paintScore();
+  }
+
+  function collapse() {
+    const gone = items.filter((item) => item.ok === true && !item.collapsed);
+    if (!gone.length) return toast("Nothing to collapse: no correct answers on show.");
+    // keep the question you are looking at where it is
+    const line = document.querySelector(".top").getBoundingClientRect().bottom;
+    const anchor = items.find((item) => !item.collapsed && item.ok !== true && item.el.getBoundingClientRect().bottom > line);
+    const before = anchor && anchor.el.getBoundingClientRect().top;
+    for (const item of gone) { item.collapsed = true; item.el.remove(); }
+    emptyNote();
+    if (anchor) window.scrollBy(0, anchor.el.getBoundingClientRect().top - before);
+  }
+
+  // Save keeps what is on the page (so: collapse first to leave the correct ones out) and carries on in the ☒ quiz
+  async function save(replace) {
+    const kept = items.filter((item) => !item.collapsed);
+    if (!kept.length) return toast("Nothing left to save." + (trimmed ? " You can delete this ☒ quiz." : ""));
+    $("save").disabled = true;
+    const data = await call("/api/play/save", {
+      quizId, replace, picks: kept.map(({ q }) => ({ i: q.i, text: q.text, options: q.options })),
+    });
+    $("save").disabled = false;
+    if (data.exists) {
+      const yes = await askToConfirm(`You already have a ☒ copy with ${data.count} question${data.count === 1 ? "" : "s"}. Replace it with the ${kept.length} shown here?`);
+      return yes && save(true);
+    }
+    if (!data.ok) return toast(data.error);
+    // the copy holds these questions in the quiz's own order: renumber their places to match
+    [...kept].sort((a, b) => a.q.i - b.q.i).forEach((item, place) => { item.q.i = place; });
+    items = kept;
+    quizId = data.id;
+    trimmed = true;
+    showName(data.name);
+    $("del").hidden = false;
+    try { // a reload now opens the ☒ quiz
+      const url = new URL(location.href);
+      url.searchParams.set("q", quizId);
+      history.replaceState(null, "", url);
+    } catch (_) {}
+    haptic("success");
+    toast(`Saved ${kept.length} question${kept.length === 1 ? "" : "s"} ✓`);
+  }
+
+  async function remove() {
+    if (!(await askToConfirm("Delete this ☒ quiz? The original quiz stays."))) return;
+    $("del").disabled = true;
+    const data = await call("/api/play/delete", { quizId });
+    $("del").disabled = false;
+    if (!data.ok) return toast(data.error);
+    for (const id of ["del", "collapse", "save", "send", "score"]) $(id).hidden = true;
+    $("sub").textContent = "Deleted";
+    $("feed").replaceChildren(el("p", "state", "This ☒ quiz was deleted. You can close this page."));
+    haptic("success");
+  }
+
+  // Send works like Fetch: the wrong and unanswered questions go to the chat as open polls
+  async function send() {
+    const list = items.filter((item) => item.ok !== true).map(({ n, q }) => ({ n, question: q }));
+    if (!list.length) return toast("Nothing to send: every question is correct.");
+    $("send").disabled = true;
+    const data = await call("/api/play/fetch", { quizId, total, items: list });
+    toast(data.ok ? `Sending ${data.count} poll${data.count === 1 ? "" : "s"} to your chat ✓` : data.error);
+    $("send").disabled = false;
+  }
+
+  async function load() {
+    if (!tg || !tg.initData || !api || !quizId) throw new Error("Open this from the bot: send /open and choose a quiz.");
+    const data = await call("/api/play", { quizId });
     if (!data.ok) throw new Error(data.error);
     const quiz = data.quiz;
-    total = quiz.questions.length;
     neg = quiz.negMark;
-    $("title").textContent = quiz.name;
-    $("avatar").textContent = Array.from(quiz.name)[0] || "?";
+    trimmed = !!quiz.trimmed;
+    items = quiz.questions.map((q) => ({ q }));
+    showName(quiz.name);
     $("score").hidden = false;
-    paintScore();
-    $("feed").append(...quiz.questions.map(card));
+    rebuild();
 
-    // Send works like Fetch: the wrong and unanswered questions go to the chat as open polls
+    $("collapse").hidden = false;
+    $("collapse").onclick = collapse;
+    $("save").hidden = !quiz.canSave;
+    $("save").onclick = () => save(false);
     $("send").hidden = false;
-    $("send").onclick = async () => {
-      const items = quiz.questions.map((question, i) => ({ n: i + 1, question })).filter((_, i) => !solved.has(i));
-      if (!items.length) return toast("Nothing to send: every question is correct.");
-      $("send").disabled = true;
-      try {
-        const res = await fetch(api + "/api/play/fetch", {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ initData: tg.initData, quizId: params.get("q"), total, items }),
-        });
-        const data = await res.json();
-        toast(data.ok ? `Sending ${data.count} poll${data.count === 1 ? "" : "s"} to your chat ✓` : data.error);
-      } catch (_) {
-        toast("Can’t reach the bot’s server. Check your connection and try again.");
-      }
-      $("send").disabled = false;
-    };
+    $("send").onclick = send;
+    $("del").hidden = !quiz.canDelete;
+    $("del").onclick = remove;
 
     // ten taps on the score start the quiz again (a pause of 2 seconds starts the count over)
     let taps = 0, lastTap = 0;
@@ -179,12 +294,10 @@
       taps = now - lastTap < 2000 ? taps + 1 : 1;
       lastTap = now;
       if (taps < 10) return;
-      taps = 0; right = 0; wrong = 0;
-      solved.clear();
-      $("feed").replaceChildren(...quiz.questions.map(card));
-      paintScore();
+      taps = 0;
+      rebuild();
       window.scrollTo(0, 0);
-      try { tg.HapticFeedback.notificationOccurred("success"); } catch (_) {}
+      haptic("success");
     };
   }
 
